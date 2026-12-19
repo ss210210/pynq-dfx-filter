@@ -1,0 +1,9 @@
+gauss_partial.bit                           1246564 bytes
+invert_partial.bit                          1246564 bytes
+sharpen_partial.bit                         1246564 bytes
+sobel_partial.bit                           1246564 bytes
+system.bit                                  4045663 bytes
+full_gauss.bit                              4045663 bytes
+full_invert.bit                             4045663 bytes
+full_sharpen.bit                            4045663 bytes
+full_sobel.bit                              4045663 bytes

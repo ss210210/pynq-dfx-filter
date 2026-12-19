@@ -1,0 +1,5 @@
+filter,partial_ms,full_ms
+sobel,34.093,861.534
+gauss,34.331,894.669
+sharpen,34.258,826.667
+invert,34.239,900.948

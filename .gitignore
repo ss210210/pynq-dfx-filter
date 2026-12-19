@@ -1,0 +1,14 @@
+# Vitis HLS / Vivado 產生的中間檔（腳本會重新產生）
+hls/prj_*/
+hls/*.log
+hls/results.txt
+hls/_patched/
+vivado/out/
+vivado/logs/
+vivado/.Xil/
+*.jou
+*.str
+.Xil/
+# Python
+__pycache__/
+.ipynb_checkpoints/

@@ -5,6 +5,11 @@ cd /d "%~dp0"
 if not exist logs mkdir logs
 call C:\Xilinx\Vivado\2020.2\settings64.bat
 
+rem keep the previous (no-HDMI) bitstreams once, in deploy_noHDMI\
+if exist deploy\dfx\system.bit if not exist deploy_noHDMI\dfx\system.bit xcopy /E /I /Y deploy deploy_noHDMI >nul
+rem keep the gray-HDMI bitstreams once, in deploy_grayHDMI\
+if exist deploy\dfx\system.bit if not exist deploy_grayHDMI\dfx\system.bit xcopy /E /I /Y deploy deploy_grayHDMI >nul
+
 echo [1/3] Static design (block design + synthesis) ...
 call vivado -mode batch -nojournal -log logs\1_static.log -source build_static.tcl
 if errorlevel 1 goto fail

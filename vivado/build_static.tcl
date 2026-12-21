@@ -1,5 +1,7 @@
 # build_static.tcl - step 1: static design (Vivado 2020.2, project mode for the block design)
 #   PS7 + AXI DMA + axi_gpio_dec + axi_gpio_io, RP slot exported as AXIS/AXI-Lite ports.
+#   HDMI out: AXI VDMA (24-bit BGR colour frame buffer) + clk_wiz (74.25 / 371.25 MHz) in the BD,
+#   video_out.v + rgb2dvi (TMDS) in top.v
 #   Output: out/static_synth.dcp (filter_rp_i is a black box), out/system.hwh, out/address_map.txt
 set root [file normalize [file dirname [info script]]]
 set out  $root/out
@@ -50,11 +52,29 @@ set gio [create_bd_cell -type ip -vlnv [ipv axi_gpio] axi_gpio_io]
 set_property -dict [list CONFIG.C_GPIO_WIDTH {4} CONFIG.C_ALL_INPUTS {1} \
     CONFIG.C_IS_DUAL {1} CONFIG.C_GPIO2_WIDTH {4} CONFIG.C_ALL_OUTPUTS_2 {1}] $gio
 
+# ---- HDMI: AXI VDMA (read only, 24-bit BGR stream) + pixel clocks for 1280x720p60 ----
+proc tryprop {cell args} {
+    foreach {k v} $args {
+        if {[catch {set_property CONFIG.$k $v $cell} e]} { puts "WARNING: [get_property NAME $cell] CONFIG.$k: $e" }
+    }
+}
+set vdma [create_bd_cell -type ip -vlnv [ipv axi_vdma] axi_vdma_0]
+tryprop $vdma c_include_s2mm 0 c_include_mm2s 1 c_num_fstores 2 c_m_axis_mm2s_tdata_width 24 \
+    c_m_axi_mm2s_data_width 64 c_mm2s_max_burst_length 16 c_mm2s_linebuffer_depth 512 \
+    c_mm2s_genlock_mode 0 c_use_mm2s_fsync 0 c_include_mm2s_dre 0
+puts "VDMA: s2mm=[get_property CONFIG.c_include_s2mm $vdma] tdata=[get_property CONFIG.c_m_axis_mm2s_tdata_width $vdma] fstores=[get_property CONFIG.c_num_fstores $vdma]"
+if {[get_property CONFIG.c_m_axis_mm2s_tdata_width $vdma] != 24} { error "VDMA MM2S stream width is not 24 bit" }
+set ckw [create_bd_cell -type ip -vlnv [ipv clk_wiz] clk_wiz_pix]
+tryprop $ckw PRIM_SOURCE Global_buffer PRIM_IN_FREQ 100.000 USE_RESET false USE_LOCKED true \
+    CLKOUT1_REQUESTED_OUT_FREQ 74.250 CLKOUT2_USED true CLKOUT2_REQUESTED_OUT_FREQ 371.250
+puts "clk_wiz_pix: out1=[get_property CONFIG.CLKOUT1_REQUESTED_OUT_FREQ $ckw] out2=[get_property CONFIG.CLKOUT2_REQUESTED_OUT_FREQ $ckw]"
+catch {puts "clk_wiz_pix actual: [get_property CONFIG.CLKOUT1_ACTUAL_FREQ $ckw] / [get_property CONFIG.CLKOUT2_ACTUAL_FREQ $ckw]"}
+
 # ---- interconnects ----
 set ic [create_bd_cell -type ip -vlnv [ipv axi_interconnect] ps7_axi_periph]
-set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {4}] $ic
+set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {5}] $ic
 set mic [create_bd_cell -type ip -vlnv [ipv axi_interconnect] axi_mem_ic]
-set_property -dict [list CONFIG.NUM_SI {2} CONFIG.NUM_MI {1}] $mic
+set_property -dict [list CONFIG.NUM_SI {3} CONFIG.NUM_MI {1}] $mic
 
 connect_bd_intf_net [get_bd_intf_pins processing_system7_0/M_AXI_GP0] [get_bd_intf_pins ps7_axi_periph/S00_AXI]
 connect_bd_intf_net [get_bd_intf_pins ps7_axi_periph/M00_AXI] [get_bd_intf_pins axi_dma_0/S_AXI_LITE]
@@ -63,6 +83,8 @@ connect_bd_intf_net [get_bd_intf_pins ps7_axi_periph/M02_AXI] [get_bd_intf_pins 
 connect_bd_intf_net [get_bd_intf_pins axi_dma_0/M_AXI_MM2S] [get_bd_intf_pins axi_mem_ic/S00_AXI]
 connect_bd_intf_net [get_bd_intf_pins axi_dma_0/M_AXI_S2MM] [get_bd_intf_pins axi_mem_ic/S01_AXI]
 connect_bd_intf_net [get_bd_intf_pins axi_mem_ic/M00_AXI] [get_bd_intf_pins processing_system7_0/S_AXI_HP0]
+connect_bd_intf_net [get_bd_intf_pins ps7_axi_periph/M04_AXI] [get_bd_intf_pins axi_vdma_0/S_AXI_LITE]
+connect_bd_intf_net [get_bd_intf_pins axi_vdma_0/M_AXI_MM2S] [get_bd_intf_pins axi_mem_ic/S02_AXI]
 
 # ---- clocks / resets ----
 set fclk [get_bd_pins processing_system7_0/FCLK_CLK0]
@@ -95,7 +117,16 @@ set_property -dict [list CONFIG.PROTOCOL {AXI4LITE} CONFIG.ADDR_WIDTH {32} CONFI
     CONFIG.FREQ_HZ $freq] [get_bd_intf_ports M_AXI_FILTER]
 connect_bd_intf_net [get_bd_intf_pins ps7_axi_periph/M03_AXI] [get_bd_intf_ports M_AXI_FILTER]
 catch {set_property CONFIG.FREQ_HZ $freq [get_bd_intf_ports M_AXIS_TO_RP]}
-if {[catch {set_property CONFIG.ASSOCIATED_BUSIF {M_AXIS_TO_RP:S_AXIS_FROM_RP:M_AXI_FILTER} [get_bd_ports clk_100]} e]} {
+create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 M_AXIS_VIDEO
+connect_bd_intf_net [get_bd_intf_pins axi_vdma_0/M_AXIS_MM2S] [get_bd_intf_ports M_AXIS_VIDEO]
+catch {set_property CONFIG.FREQ_HZ $freq [get_bd_intf_ports M_AXIS_VIDEO]}
+create_bd_port -dir O -type clk pix_clk
+connect_bd_net [get_bd_pins clk_wiz_pix/clk_out1] [get_bd_ports pix_clk]
+create_bd_port -dir O -type clk ser_clk
+connect_bd_net [get_bd_pins clk_wiz_pix/clk_out2] [get_bd_ports ser_clk]
+create_bd_port -dir O pix_locked
+connect_bd_net [get_bd_pins clk_wiz_pix/locked] [get_bd_ports pix_locked]
+if {[catch {set_property CONFIG.ASSOCIATED_BUSIF {M_AXIS_TO_RP:S_AXIS_FROM_RP:M_AXI_FILTER:M_AXIS_VIDEO} [get_bd_ports clk_100]} e]} {
     puts "WARNING: could not set ASSOCIATED_BUSIF on clk_100: $e"
 }
 
@@ -158,10 +189,16 @@ foreach line [split $wtxt "\n"] {
 if {![regexp {system\s+system_i\s*\((.*?)\);} $wtxt -> conns]} { error "system_i instance not found in wrapper" }
 foreach need {clk_100 rstn_100 decouple M_AXIS_TO_RP_tdata M_AXIS_TO_RP_tvalid M_AXIS_TO_RP_tready M_AXIS_TO_RP_tlast \
               S_AXIS_FROM_RP_tdata S_AXIS_FROM_RP_tvalid S_AXIS_FROM_RP_tready S_AXIS_FROM_RP_tlast \
-              M_AXI_FILTER_awaddr M_AXI_FILTER_wdata M_AXI_FILTER_rdata M_AXI_FILTER_bresp} {
+              M_AXI_FILTER_awaddr M_AXI_FILTER_wdata M_AXI_FILTER_rdata M_AXI_FILTER_bresp \
+              M_AXIS_VIDEO_tdata M_AXIS_VIDEO_tvalid M_AXIS_VIDEO_tready M_AXIS_VIDEO_tuser M_AXIS_VIDEO_tlast \
+              pix_clk ser_clk pix_locked} {
     if {[lsearch -exact $names $need] < 0} { error "wrapper has no port $need (ports: $names)" }
 }
 set fh [open $root/src/rp_glue.vh r]; set glue [read $fh]; close $fh
+set fh [open $root/src/video_glue.vh r]; set vglue [read $fh]; close $fh
+# HDMI connector pins
+lappend top_ports hdmi_tx_clk_p hdmi_tx_clk_n hdmi_tx_d_p hdmi_tx_d_n
+lappend top_decls "  output hdmi_tx_clk_p;" "  output hdmi_tx_clk_n;" "  output \[2:0\] hdmi_tx_d_p;" "  output \[2:0\] hdmi_tx_d_n;"
 set fh [open $root/src/top.v w]
 puts $fh "// top.v - generated by build_static.tcl, do not edit"
 puts $fh "`timescale 1 ps / 1 ps"
@@ -174,6 +211,7 @@ puts $fh ""
 puts $fh "  system system_i ($conns);"
 puts $fh ""
 puts $fh $glue
+puts $fh $vglue
 if {[lsearch -exact $names S_AXIS_FROM_RP_tkeep] >= 0} {
     puts $fh "  assign S_AXIS_FROM_RP_tkeep = {8{1'b1}};"
 }
@@ -181,8 +219,9 @@ puts $fh "endmodule"
 close $fh
 
 remove_files -quiet [get_files -quiet *system_wrapper.v]
-add_files -norecurse [list $root/src/top.v $root/src/filter_rp_bb.v]
-add_files -fileset constrs_1 -norecurse $root/src/pynq_z2.xdc
+add_files -norecurse [list $root/src/top.v $root/src/filter_rp_bb.v $root/src/video_out.v $root/src/hdmi_tx.vhd]
+add_files -norecurse [glob $root/src/rgb2dvi/*.vhd]
+add_files -fileset constrs_1 -norecurse [list $root/src/pynq_z2.xdc $root/src/rgb2dvi/rgb2dvi.xdc]
 set_property top top [current_fileset]
 update_compile_order -fileset sources_1
 

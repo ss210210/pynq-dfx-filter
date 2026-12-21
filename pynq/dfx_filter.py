@@ -8,6 +8,9 @@ Hardware (built by vivado/build_all.bat):
 Register map of every filter (AXI-Lite at 0x43C00000):
   0x00 ap_ctrl (bit0 ap_start, bit1 ap_done, bit2 ap_idle)
   0x10 width   0x18 height   0x20 param
+
+HDMI OUT (static region): AXI VDMA reads a 24-bit colour (OpenCV BGR) 1280x720 frame buffer from DDR,
+the PL sends it as 720p60 to the HDMI OUT connector (see HdmiOut).
 """
 import os
 import time
@@ -210,10 +213,81 @@ class DfxFilter:
         self.outb.invalidate()
         return np.array(self.outb)
 
+    def run_color(self, img, param=0):
+        """Colour image (H, W, 3): the 8-bit filter runs once per channel (B, G, R)."""
+        return np.dstack([self.run(np.ascontiguousarray(img[:, :, c]), param) for c in range(img.shape[2])])
+
     def close(self):
         if self.shape is not None:
             self.inb.freebuffer(); self.outb.freebuffer()
             self.shape = None
+
+
+# ---------------------------------------------------------------- HDMI output
+class HdmiOut:
+    """1280x720 colour frame buffers shown on HDMI OUT through AXI VDMA (park mode, 2 buffers).
+    Pixel format is OpenCV BGR, so cv2 images and cv2.putText colours work directly.
+
+    frame = hdmi.back()       # numpy view (720, 1280, 3) BGR to draw into
+    hdmi.flip()               # show it at the next frame boundary
+    """
+    W, H, C = 1280, 720, 3
+    CR, SR, PARK, VSIZE, HSIZE, STRIDE, ADDR0 = 0x00, 0x04, 0x28, 0x50, 0x54, 0x58, 0x5C
+
+    def __init__(self, ol, name='axi_vdma_0'):
+        self.base = ol.ip_dict[name]['phys_addr']
+        self.fb = [allocate(shape=(self.H, self.W, self.C), dtype=np.uint8) for _ in range(2)]
+        for b in self.fb:
+            b[:] = 0
+            b.flush()
+        self.start()
+
+    def start(self):
+        """(Re)program the VDMA; call again after a full bitstream reload."""
+        self.v = MMIO(self.base, 0x100)
+        v = self.v
+        v.write(self.CR, 0x4)                        # soft reset
+        for _ in range(1000):
+            if not v.read(self.CR) & 0x4:
+                break
+        v.write(self.CR, 0x1)                        # run, park mode
+        for i, b in enumerate(self.fb):
+            v.write(self.ADDR0 + 4 * i, b.physical_address)
+        v.write(self.PARK, 0)
+        v.write(self.STRIDE, self.W * self.C)         # bytes per line = 3840
+        v.write(self.HSIZE, self.W * self.C)
+        v.write(self.VSIZE, self.H)                  # writing VSIZE starts the transfers
+        self.front = 0
+
+    def status(self):
+        """VDMA status register: bit0 halted, bits4-6 internal / slave / decode error."""
+        return self.v.read(self.SR)
+
+    def back(self):
+        return self.fb[1 - self.front]
+
+    def flip(self):
+        b = 1 - self.front
+        self.fb[b].flush()
+        self.v.write(self.PARK, b)
+        self.front = b
+
+    def show(self, img):
+        """Show one image (BGR colour or gray) centred on the screen."""
+        f = self.back()
+        f[:] = 0
+        h, w = img.shape[:2]
+        y, x = (self.H - h) // 2, (self.W - w) // 2
+        f[y:y + h, x:x + w] = img if img.ndim == 3 else img[:, :, None]
+        self.flip()
+
+    def close(self):
+        try:
+            self.v.write(self.CR, 0)
+        except Exception:
+            pass
+        for b in self.fb:
+            b.freebuffer()
 
 
 class FullSwitch:

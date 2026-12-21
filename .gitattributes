@@ -1,0 +1,5 @@
+# Bitstreams are binary; keep line endings untouched
+*.bit binary
+*.bin binary
+*.png binary
+*.bat text eol=crlf

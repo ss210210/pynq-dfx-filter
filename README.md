@@ -50,8 +50,6 @@ fetch_results.bat     把板上量測結果抓回 results/
    Vitis HLS 2020.2 匯出時的 Y2K22 錯誤（bad lexical cast）由腳本自動修正。
 2. **Vivado DFX**：雙擊 `vivado\build_all.bat`，log 在 `vivado\logs\`，結果在 `vivado\deploy\`。
    只想上板測試可跳過 1、2 兩步，直接使用 repo 內已建好的 `vivado\deploy\`。
-   **注意**：目前 repo 內的 `vivado\deploy\` 仍是加入 HDMI 前的版本（沒有 `axi_vdma_0`），`02_camera_demo.ipynb` 需設 `DISPLAY = 'jupyter'`；
-   要用 HDMI 輸出請先執行 `build_all.bat` 重新建置。
 3. **部署**：板子開機並接上網路後，雙擊 `deploy_to_board.bat`。檔案會放到板上的
    `/home/xilinx/dfx/`、`/home/xilinx/full/` 與 `jupyter_notebooks/dfx_filter/`。
 4. **驗證與量測**：在 Jupyter 執行 `01_verify_and_measure.ipynb`（可再跑 `03_reconfig_stress_test.ipynb`），

@@ -47,7 +47,7 @@ fetch_results.bat     把板上量測結果抓回 results/
 ## 建置與執行
 
 1. **HLS**：雙擊 `hls\run_hls.bat`。四個濾鏡依序 C 模擬、合成、C/RTL co-simulation、匯出 IP，摘要寫在 `hls\results.txt`。
-   Vitis HLS 2020.2 匯出時的 Y2K22 錯誤（bad lexical cast）由腳本自動修正。
+   Vitis HLS 2020.2 匯出 IP 時的 Y2K22 錯誤（bad lexical cast）已在專案中處理。
 2. **Vivado DFX**：雙擊 `vivado\build_all.bat`，log 在 `vivado\logs\`，結果在 `vivado\deploy\`。
    只想上板測試可跳過 1、2 兩步，直接使用 repo 內已建好的 `vivado\deploy\`。
 3. **部署**：板子開機並接上網路後，雙擊 `deploy_to_board.bat`。檔案會放到板上的

@@ -3,3 +3,5 @@
 *.bin binary
 *.png binary
 *.bat text eol=crlf
+# Shell scripts need LF, also in Windows checkouts
+*.sh text eol=lf
